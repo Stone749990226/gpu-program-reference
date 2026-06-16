@@ -1,0 +1,4 @@
+interface:
+  display_name: "GPU Program Reference"
+  short_description: "GPU programming docs and reference lookup"
+  default_prompt: "Use $gpu-program-reference to answer a CUDA, PTX, Triton, CUTLASS, CuTe, Nsight, or NVIDIA architecture question from the bundled references."
