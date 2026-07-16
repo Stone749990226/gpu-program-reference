@@ -1,4 +1,4 @@
 interface:
   display_name: "GPU Program Reference"
-  short_description: "GPU programming docs and reference lookup"
-  default_prompt: "Use $gpu-program-reference to answer a CUDA, PTX, Triton, CUTLASS, CuTe, Nsight, or NVIDIA architecture question from the bundled references."
+  short_description: "Verify GPU code and operator behavior from docs"
+  default_prompt: "Use $gpu-program-reference to analyze, implement, review, or debug a GPU operator with the bundled CUDA, PTX, framework, and tool references."

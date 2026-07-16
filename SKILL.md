@@ -1,20 +1,24 @@
 ---
 name: gpu-program-reference
-description: Use when answering GPU programming reference questions about CUDA C++ Runtime or Driver APIs, PTX, NVIDIA architecture details, memory hierarchy, Triton, CUTLASS, CuTe C++ or CuTe DSL, Nsight Compute, Nsight Systems, compute-sanitizer, cuda-gdb, or small teaching examples; not for full kernel optimization loops.
+description: Use proactively when implementing, analyzing, reviewing, debugging, or profiling GPU code and operators involving CUDA Runtime/Driver APIs, PTX, NVIDIA architecture or memory semantics, Triton, CUTLASS/CuTe, or NVIDIA tools; consult bundled references to verify technical claims. Also use for direct reference or teaching questions. Exclude end-to-end benchmark-driven kernel optimization, generic PyTorch/environment setup, and texture/surface programming.
 ---
 
 # GPU Program Reference
 
 ## Overview
 
-Use this skill as a local, self-contained reference navigator for GPU programming concepts and APIs. Prefer the bundled references over memory for CUDA, PTX, Triton, CUTLASS/CuTe, CuTe DSL, NVIDIA architecture, and profiling-tool questions.
+Use this skill as a local, self-contained reference navigator while working on GPU code, not only when answering GPU programming questions. Prefer the bundled references over memory for CUDA, PTX, Triton, CUTLASS/CuTe, CuTe DSL, NVIDIA architecture, and profiling-tool questions.
 
-This skill may answer with small teaching examples. If the user asks to optimize, rewrite, benchmark, or port a real kernel through an evidence-driven loop, switch to `gpu-kernel-ako4all`.
+Treat reference lookup as part of the engineering workflow: when an implementation, code review, debugging hypothesis, or operator analysis depends on nontrivial API, compiler, instruction, memory-model, architecture, or profiler-metric behavior, look up the narrow relevant reference before making the claim or proposing a change.
+
+This skill may answer with small teaching examples. For an end-to-end kernel optimization, rewrite, benchmark, or porting loop, use this skill only to verify concrete technical facts alongside the repository's evidence-driven workflow. For Hopper or Blackwell kernel optimization, also use `KernelWiki`.
 
 ## Scope
 
 Use this skill for:
 
+- Implementing, analyzing, reviewing, or debugging CUDA, Triton, CUTLASS, or CuTe operator code when the reasoning depends on GPU semantics outside the local codebase.
+- Validating code-change hypotheses about API contracts, launch and synchronization behavior, memory ordering or visibility, instruction semantics, architecture limits, compiler behavior, or profiler metrics.
 - CUDA programming model, memory hierarchy, streams, events, graphs, Runtime API, or Driver API questions.
 - PTX syntax, instruction semantics, special registers, memory consistency, or inline PTX questions.
 - NVIDIA architecture questions for sm89, sm90, sm100, sm103, and sm120.
@@ -24,8 +28,9 @@ Use this skill for:
 
 Do not use this skill as the main workflow for:
 
-- Full kernel optimization or rewrite work with baselines, benchmarks, profiler evidence, or AKO4ALL iteration logs. Use `gpu-kernel-ako4all`.
+- Full kernel optimization or rewrite work with baselines, benchmarks, profiler evidence, or iteration logs. Use it to validate individual facts, then continue with the repository's normal evidence-driven workflow; for Hopper or Blackwell optimization, use `KernelWiki`.
 - Generic PyTorch, driver installation, or environment setup unless the question is specifically about GPU programming APIs or tools.
+- Texture or surface programming.
 - Time-sensitive CUDA / NVIDIA feature availability claims when the bundled docs may be stale. In that case, verify against current official NVIDIA documentation.
 
 ## Reference Routing
@@ -34,6 +39,7 @@ Start with the compact routing file, then descend only into the narrow reference
 
 | User question | Read first | Then narrow to |
 | --- | --- | --- |
+| Analyze, implement, or review a CUDA/Triton/CUTLASS/CuTe operator | The matching stack overview and kernel reference | The exact API, instruction, architecture, or tool reference that supports the proposed finding or change |
 | CUDA C++ kernel concepts, Runtime API, Driver API, PTX | `references/cuda-cpp-kernel-reference.md`, `references/cuda-cpp/cuda-cpp-overview.md` | `references/cuda-cpp/vendored-docs/README.md`, then the specific Runtime, Driver, CUDA guide, PTX, or best-practices file |
 | PTX instruction syntax or semantics | `references/cuda-cpp-kernel-reference.md` | `references/cuda-cpp/vendored-docs/ptx-simple/` or `references/cuda-cpp/vendored-docs/ptx-docs/9-instruction-set/` |
 | Triton programming patterns | `references/triton-kernel-reference.md`, `references/triton/triton-overview.md` | The matching `references/triton/triton-*.md` topic |
@@ -57,11 +63,12 @@ Never load the whole vendored CUDA documentation mirror into context. The mirror
 
 ## Answering Rules
 
+- During implementation, review, or debugging, proactively consult the narrow reference when a conclusion depends on nontrivial external GPU behavior. Do not load references merely to explain self-evident local code.
 - State which bundled reference files were used.
 - Distinguish documented facts from engineering inferences.
 - Give concrete paths for APIs, PTX instructions, metrics, or architecture claims.
 - Keep examples small and educational. Do not present them as production-optimized kernels unless benchmarked.
-- When a question reveals a real performance or correctness investigation, explain the next diagnostic step and recommend `gpu-kernel-ako4all` for the full optimization loop.
+- When a task reveals a real performance or correctness investigation, explain the next diagnostic step. Use this skill to verify relevant facts; use `KernelWiki` as well for Hopper or Blackwell kernel optimization.
 
 ## Example Style
 
