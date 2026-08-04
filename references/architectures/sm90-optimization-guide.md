@@ -10,7 +10,7 @@ Deep dive into H100-specific optimizations for CUDA kernels.
 | ------------- | --------- | ------------------------------------- |
 | SMs           | 132       | Grid sizing: aim for multiples of 132 |
 | Threads/SM    | 2048      | Max 16 blocks of 128 threads per SM   |
-| Shared Memory | 192 KB/SM | Large tiles possible                  |
+| Shared Memory | 228 KB/SM | Max carveout; 227 KB per thread block |
 | L2 Cache      | 50 MB     | Reuse across blocks                   |
 | Memory BW     | 3.35 TB/s | Coalesced access critical             |
 | Warp Size     | 32        | All reductions use warp shuffles      |
@@ -21,7 +21,7 @@ Deep dive into H100-specific optimizations for CUDA kernels.
 | ------------- | --------- | ----------------------------------- |
 | SMs           | 132       | Same GH100 die as H100              |
 | Threads/SM    | 2048      | Max 16 blocks of 128 threads per SM |
-| Shared Memory | 192 KB/SM | Same SM architecture as H100        |
+| Shared Memory | 228 KB/SM | Same SM architecture as H100        |
 | L2 Cache      | 50 MB     | Same as H100                        |
 | Memory BW     | 4.8 TB/s  | 43% more BW than H100 via HBM3e     |
 | Warp Size     | 32        | All reductions use warp shuffles    |
@@ -124,20 +124,26 @@ H100's 50MB L2 cache is significant:
 
 ### Shared Memory Configuration
 
-H100 supports configurable shared memory per SM:
+H100 has a 256 KB unified data cache per SM, split between L1 and shared memory.
+Valid shared-memory carveout sizes:
 
-- 96 KB shared + 128 KB L1
-- 144 KB shared + 80 KB L1
-- 192 KB shared + 32 KB L1
+- 0, 8, 16, 32, 64, 100, 132, 164, 196, 228 KB
+- L1 keeps the remainder and never drops below 28 KB, which is why 228 KB is the shared-memory ceiling
+- A carveout percentage that does not land on a listed size is rounded up to the next one
+
+Maximum shared memory for a single thread block is 227 KB; the driver reserves 1 KB.
 
 For attention kernels with large tiles:
 
 ```cuda
-// Request max shared memory
+// Query the opt-in limit instead of hardcoding it: H100 returns 232448 bytes (227 KB)
+int max_optin = 0;
+cudaDeviceGetAttribute(&max_optin, cudaDevAttrMaxSharedMemoryPerBlockOptin, 0);
+
 cudaFuncSetAttribute(
     attention_forward_kernel,
     cudaFuncAttributeMaxDynamicSharedMemorySize,
-    192 * 1024  // 192 KB
+    max_optin
 );
 ```
 
@@ -226,7 +232,7 @@ Occupancy = Active Warps per SM / Max Warps per SM (64)
 
 Limiting factors:
 1. Registers: 65536 registers / (threads_per_block * regs_per_thread)
-2. Shared Memory: 192KB / smem_per_block
+2. Shared Memory: 228KB / smem_per_block
 3. Threads: 2048 / threads_per_block
 ```
 

@@ -10,7 +10,7 @@ Deep dive into RTX 5090 and RTX PRO 6000-specific optimizations for CUDA kernels
 | ------------- | ---------- | ------------------------------------- |
 | SMs           | 188        | Full GB202 die, grid multiples of 188 |
 | Threads/SM    | 1536       | 48 warps/SM (fewer than datacenter)   |
-| Shared Memory | 128 KB/SM  | Smaller than sm100, adjust tile sizes |
+| Shared Memory | 100 KB/SM  | Smaller than sm100, adjust tile sizes |
 | L2 Cache      | 128 MB     | Large L2 for workstation workloads    |
 | Memory BW     | 1.8 TB/s   | 96 GB GDDR7, 512-bit bus              |
 | Warp Size     | 32         | All reductions use warp shuffles      |
@@ -21,7 +21,7 @@ Deep dive into RTX 5090 and RTX PRO 6000-specific optimizations for CUDA kernels
 | ------------- | ---------- | ----------------------------------- |
 | SMs           | 170        | 170/192 SMs enabled on GB202        |
 | Threads/SM    | 1536       | 48 warps/SM (fewer than datacenter) |
-| Shared Memory | 128 KB/SM  | Same SM as RTX PRO 6000             |
+| Shared Memory | 100 KB/SM  | Same SM as RTX PRO 6000             |
 | L2 Cache      | 96 MB      | Reduced vs full GB202               |
 | Memory BW     | 1.79 TB/s  | 32 GB GDDR7, 512-bit bus            |
 | Warp Size     | 32         | All reductions use warp shuffles    |
@@ -45,7 +45,7 @@ Deep dive into RTX 5090 and RTX PRO 6000-specific optimizations for CUDA kernels
 | Max warps/SM              | 48                   | 64                       |
 | Max threads/SM            | 1536                 | 2048                     |
 | Max blocks/SM             | 24                   | 32                       |
-| Shared memory/SM          | 128 KB               | 228 KB                   |
+| Shared memory/SM          | 100 KB               | 228 KB                   |
 | L1+Shared combined        | 128 KB               | 256 KB                   |
 | L2 Cache                  | 96-128 MB            | 126 MB                   |
 | Registers/SM              | 65536                | 65536                    |
@@ -70,7 +70,7 @@ Deep dive into RTX 5090 and RTX PRO 6000-specific optimizations for CUDA kernels
 | Max warps/SM              | 48                   | 48                       |
 | Max threads/SM            | 1536                 | 1536                     |
 | Max blocks/SM             | 24                   | 24                       |
-| Shared memory/SM          | 128 KB               | 100 KB                   |
+| Shared memory/SM          | 100 KB               | 100 KB                   |
 | L1+Shared combined        | 128 KB               | 128 KB                   |
 | L2 Cache                  | 96-128 MB            | 36-96 MB                 |
 | Registers/SM              | 65536                | 65536                    |
@@ -81,7 +81,7 @@ Deep dive into RTX 5090 and RTX PRO 6000-specific optimizations for CUDA kernels
 | FP8 support               | Yes                  | Yes                      |
 | SMs (max)                 | 188                  | 142                      |
 
-**The upgrade path from sm89 is clear**: 28% more shared memory (128 KB vs 100 KB), ~2x memory bandwidth via GDDR7, more SMs, larger L2, and 5th-gen tensor cores with FP4 support.
+**The upgrade path from sm89 is clear**: shared memory is unchanged at 100 KB per SM, plus ~2x memory bandwidth via GDDR7, more SMs, larger L2, and 5th-gen tensor cores with FP4 support.
 
 ## Memory Hierarchy Optimization
 
@@ -169,7 +169,7 @@ sm120 has excellent L2 caches — 128 MB on PRO 6000, 96 MB on RTX 5090:
 // With lower GDDR7 BW vs HBM, keeping data in L2 matters even more
 
 // For attention: Process Q blocks to maximize K,V cache reuse
-// BLOCK_SIZE_M = 64   (Q block — fits in 128 KB shared)
+// BLOCK_SIZE_M = 64   (Q block — fits in 100 KB shared)
 // BLOCK_SIZE_N = 64   (K,V block)
 // head_dim = 128, FP16
 // K tile: 64*128*2 = 16 KB
@@ -203,26 +203,26 @@ cudaStreamSetAccessPolicyWindow(stream, &policy);
 
 ### Shared Memory Configuration
 
-sm120 has a combined 128 KB L1/shared memory pool per SM — same total as Ada but with more shared memory available:
+sm120 has a combined 128 KB L1/shared memory pool per SM, with the same 100 KB shared-memory ceiling as Ada:
 
-- Max shared memory: **128 KB** per SM (vs 100 KB on Ada, 228 KB on sm100)
-- Configurable splits similar to Ada
+- Max shared memory: **100 KB** per SM, 99 KB per thread block (identical to Ada; sm100 allows 228 KB)
+- Carveout sizes: 0, 8, 16, 32, 64, 100 KB, identical to Ada
 
 ```cuda
 // Request max shared memory for sm120
 cudaFuncSetAttribute(
     kernel,
     cudaFuncAttributeMaxDynamicSharedMemorySize,
-    128 * 1024  // 128 KB max
+    99 * 1024  // 99 KB is the per-block max; prefer cudaDevAttrMaxSharedMemoryPerBlockOptin
 );
 ```
 
-**Tile sizing for 128 KB shared memory:**
+**Tile sizing for 100 KB shared memory:**
 
 ```cuda
-// 128 KB is 28% more than Ada's 100 KB, but 44% less than sm100's 228 KB
+// 100 KB matches Ada exactly and is 56% less than the 228 KB on sm100
 // Kernels ported from sm100 MUST reduce tile sizes
-// Kernels from sm89 can slightly increase tile sizes
+// Kernels from sm89 port over with no shared-memory change
 
 // For attention on sm120:
 // Q tile: 64x64 * 2 bytes = 8 KB
@@ -458,7 +458,7 @@ Occupancy = Active Warps per SM / Max Warps per SM (48)
 
 Limiting factors:
 1. Registers: 65536 / (threads_per_block * regs_per_thread)
-2. Shared Memory: 128KB / smem_per_block
+2. Shared Memory: 100KB / smem_per_block
 3. Threads: 1536 / threads_per_block
 4. Blocks: max 24 per SM
 ```
@@ -480,8 +480,8 @@ Same occupancy profile as Ada (sm89):
 | Kernel Type  | Threads/Block | Warps | Reasoning                                     |
 | ------------ | ------------- | ----- | --------------------------------------------- |
 | Element-wise | 256           | 8     | High occupancy, simple workloads              |
-| Reduction    | 256-512       | 8-16  | Enough threads for reduction, fits in 128 KB  |
-| Attention    | 128-256       | 4-8   | Balance shared mem (128 KB) and registers     |
+| Reduction    | 256-512       | 8-16  | Enough threads for reduction, fits in 100 KB  |
+| Attention    | 128-256       | 4-8   | Balance shared mem (100 KB) and registers     |
 | GEMM (WMMA)  | 256           | 8     | Good register budget for WMMA fragments       |
 
 ### Cross-Device Grid Sizing
@@ -514,7 +514,7 @@ int total_blocks = sm_count * blocks_per_sm;
 sm120 is the natural upgrade path from sm89. Key improvements to leverage:
 
 ```cuda
-// 1. Shared memory: 128 KB vs 100 KB (+28%)
+// 1. Shared memory: 100 KB, unchanged from Ada
 //    Increase tile sizes slightly
 //    Ada:     BLOCK_M=64, BLOCK_N=64, BLOCK_K=16
 //    sm120:   BLOCK_M=64, BLOCK_N=64, BLOCK_K=32 (double K-tiles)
@@ -562,7 +562,7 @@ Datacenter kernels need significant adaptation:
 
 // 4. Reduce tile sizes
 // sm100: 228 KB shared memory
-// sm120: 128 KB shared memory
+// sm120: 100 KB shared memory
 // All tiles must shrink by ~44%
 
 // 5. Account for lower memory bandwidth
@@ -666,7 +666,7 @@ Same algorithm as other architectures, with smaller tiles:
 float row_max = -INFINITY;
 float row_sum = 0.0f;
 
-for each K block:  // Smaller blocks due to 128 KB shared memory
+for each K block:  // Smaller blocks due to 100 KB shared memory
     compute local_scores
     local_max = max(local_scores)
 
@@ -734,7 +734,7 @@ nsys profile -o profile_report python your_script.py
 
 2. **Shared memory too small for sm100 tiles**: Porting datacenter kernels directly
 
-   - Solution: Reduce tile sizes from 228 KB budget to 128 KB budget
+   - Solution: Reduce tile sizes from 228 KB budget to 100 KB budget
 
 3. **Register spilling from WMMA**: Too many fragments in registers
 
@@ -780,7 +780,7 @@ nvcc -gencode arch=compute_89,code=sm_89 \
 ## Best Practices Summary
 
 1. **Memory Access**: Coalesce always. GDDR7 is less forgiving of random access than HBM
-2. **Shared Memory**: 128 KB max — larger than Ada (100 KB), much smaller than sm100 (228 KB)
+2. **Shared Memory**: 100 KB max, the same as Ada and far below the 228 KB on sm100
 3. **L2 Cache**: 96-128 MB — exploit aggressively, pin KV caches with persistence hints
 4. **Kernel Fusion**: The single most important optimization on sm120 due to limited GDDR7 BW
 5. **Tensor Cores**: Use WMMA (not WGMMA). Watch register pressure from fragments

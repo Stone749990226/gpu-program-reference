@@ -175,14 +175,14 @@ cudaStreamSetAccessPolicyWindow(stream, &policy);
 
 ### Shared Memory (Same as sm100)
 
-228 KB max per SM, same configurable splits:
+228 KB max per SM (227 KB per thread block), same configurable splits:
 
 ```cuda
 // Supported sizes: 0, 8, 16, 32, 64, 100, 132, 164, 196, 228 KB
 cudaFuncSetAttribute(
     kernel,
     cudaFuncAttributeMaxDynamicSharedMemorySize,
-    228 * 1024
+    227 * 1024  // 227 KB is the per-block max; prefer cudaDevAttrMaxSharedMemoryPerBlockOptin
 );
 ```
 

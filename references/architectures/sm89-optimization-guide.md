@@ -62,8 +62,8 @@ Deep dive into Ada Lovelace-specific optimizations for CUDA kernels.
 | ------------------------- | ------------------- | ------------------------ |
 | Max warps/SM              | 48                  | 64                       |
 | Max threads/SM            | 1536                | 2048                     |
-| Max blocks/SM             | 24                  | 16                       |
-| Shared memory/SM          | 100 KB              | 192 KB                   |
+| Max blocks/SM             | 24                  | 32                       |
+| Shared memory/SM          | 100 KB              | 228 KB                   |
 | L1+Shared combined        | 128 KB              | 256 KB                   |
 | Registers/SM              | 65536               | 65536                    |
 | Thread Block Clusters     | No                  | Yes                      |
@@ -183,21 +183,21 @@ Ada has a combined 128 KB L1/shared memory pool per SM. Configurable splits:
 - 64 KB shared + 64 KB L1
 - 100 KB shared + 28 KB L1
 
-**Max usable shared memory is 100 KB** (vs 192 KB on Hopper). This fundamentally limits tile sizes:
+**Max usable shared memory is 100 KB** (vs 228 KB on Hopper). This fundamentally limits tile sizes:
 
 ```cuda
 // Request max shared memory for sm89
 cudaFuncSetAttribute(
     attention_forward_kernel,
     cudaFuncAttributeMaxDynamicSharedMemorySize,
-    100 * 1024  // 100 KB max (not 192 KB like Hopper)
+    99 * 1024  // 99 KB is the per-block max (100 KB is the per-SM carveout; Hopper allows 228 KB)
 );
 ```
 
 **Impact on tile sizing:**
 
 ```cuda
-// Hopper tile: 128x64 in FP16 = 16 KB per tile, fits easily in 192 KB
+// Hopper tile: 128x64 in FP16 = 16 KB per tile, fits easily in 228 KB
 // Ada tile: must fit in 100 KB total
 
 // For attention on sm89, reduce tile sizes:
@@ -503,7 +503,7 @@ Ada's L2 (72-96 MB) is much larger relative to shared memory (100 KB) compared t
 // Instead of large shared memory tiles, use smaller tiles
 // and rely on L2 for inter-tile reuse
 
-// On Hopper: large 192 KB smem tiles, moderate L2
+// On Hopper: large 228 KB smem tiles, moderate L2
 // On Ada: small 100 KB smem tiles, massive L2
 
 // Practical impact for GEMM:

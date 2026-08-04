@@ -11,7 +11,7 @@ Examples: L40S, RTX 4090, RTX 6000 Ada.
 Key traits:
 
 - 48 warps/SM, 1536 threads/SM, up to 24 blocks/SM
-- about 100 KB max shared memory per SM
+- 100 KB max shared memory per SM, 99 KB per thread block (128 KB unified L1 + shared data cache)
 - large L2 on high-end devices, but GDDR bandwidth is far below HBM
 - no TMA or thread-block clusters
 - supports `cp.async`
@@ -30,8 +30,9 @@ Examples: H100, H200.
 
 Key traits:
 
-- 64 warps/SM, 2048 threads/SM
-- about 192 KB max shared memory per SM
+- 64 warps/SM, 2048 threads/SM, up to 32 blocks/SM
+- 228 KB max shared memory per SM, 227 KB per thread block (256 KB unified L1 + shared data cache)
+- shared-memory carveout sizes: 0, 8, 16, 32, 64, 100, 132, 164, 196, 228 KB
 - HBM bandwidth and TMA support
 - thread-block clusters and distributed shared memory
 - WGMMA and warpgroup programming patterns
@@ -49,7 +50,7 @@ Examples: B200, GB200.
 Key traits:
 
 - 64 warps/SM, 2048 threads/SM, up to 32 blocks/SM
-- about 228 KB max shared memory per SM
+- 228 KB max shared memory per SM, 227 KB per thread block (256 KB unified L1 + shared data cache); same capacity as sm90
 - very large L2 and HBM bandwidth
 - enhanced TMA, multicast, clusters, and distributed shared memory
 - tcgen05 tensor core instruction family
@@ -58,7 +59,7 @@ Key traits:
 
 Tuning bias:
 
-- consider larger tiles than Hopper when shared-memory budget allows
+- consider larger tiles than Hopper only where TMEM frees registers; the shared-memory budget is identical to sm90 at 228 KB per SM
 - use TMA for regular bulk movement
 - use tcgen05/TMEM-capable library or DSL paths for GEMM-like kernels
 - profile tensor-core utilization, TMA throughput, L2 hit rate, and cross-die effects
@@ -69,7 +70,7 @@ Examples: B300, GB300.
 
 Key traits:
 
-- same SM microarchitecture as sm100
+- same SM microarchitecture as sm100: 64 warps/SM, 2048 threads/SM, up to 32 blocks/SM, 228 KB max shared memory per SM
 - more SMs, larger L2, more HBM capacity, and PCIe Gen6
 - sm100 kernels generally port directly
 
@@ -87,7 +88,7 @@ Key traits:
 
 - closer to Ada than datacenter Blackwell for occupancy and execution model
 - 48 warps/SM, 1536 threads/SM, up to 24 blocks/SM
-- about 128 KB shared memory per SM
+- 100 KB max shared memory per SM, 99 KB per thread block (128 KB unified L1 + shared data cache)
 - large L2 and GDDR7 bandwidth, but still far below B200 HBM
 - supports TMA for regular bulk movement
 - no clusters, no TMEM, no datacenter tcgen05 path
@@ -97,13 +98,15 @@ Tuning bias:
 
 - fuse kernels aggressively because memory bandwidth is the limiter
 - watch register pressure because there is no TMEM to hold tensor operands
-- reduce sm100 tile sizes and remove cluster assumptions when porting
+- shrink sm100 shared-memory tiles by at least 2.28x when porting (228 KB -> 100 KB per SM) and remove cluster assumptions
 - prefer 256-thread blocks; avoid 1024-thread blocks when occupancy matters
 
 ## Cross-Architecture Rules
 
 - Query SM count and device properties at runtime.
-- Do not hardcode shared-memory budgets or SM counts.
+- Do not hardcode shared-memory budgets or SM counts; read `cudaDevAttrMaxSharedMemoryPerBlockOptin` instead.
+- Shared memory above 48 KB per block requires dynamic shared memory plus an explicit `cudaFuncSetAttribute` opt-in on every architecture listed here.
+- Authoritative capacity numbers live in `cuda-cpp/vendored-docs/cuda-guide/05-appendices/compute-capabilities.md`, Table 30 and Table 31. Prefer them over any per-stack optimization guide.
 - Keep tile choices tied to target architecture.
 - Validate on every architecture claimed by the code path.
 - Treat performance conclusions as architecture-specific until measured elsewhere.

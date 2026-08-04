@@ -44,8 +44,8 @@ Deep dive into B200/GB200-specific optimizations for CUDA kernels.
 | ------------------------- | -------------------- | ------------------------ |
 | Max warps/SM              | 64                   | 64                       |
 | Max threads/SM            | 2048                 | 2048                     |
-| Max blocks/SM             | 32                   | 16                       |
-| Shared memory/SM          | 228 KB               | 192 KB                   |
+| Max blocks/SM             | 32                   | 32                       |
+| Shared memory/SM          | 228 KB               | 228 KB                   |
 | L1+Shared combined        | 256 KB               | 256 KB                   |
 | L2 Cache                  | 126 MB               | 50 MB                    |
 | Registers/SM              | 65536                | 65536                    |
@@ -142,7 +142,7 @@ Blackwell's 126 MB L2 cache is 2.5x H100's 50 MB:
 
 // Block size tuning for L2 on B200 (126 MB L2):
 // BLOCK_SIZE_M = 128  (Q block)
-// BLOCK_SIZE_N = 128  (K,V block — larger than H100 thanks to more smem + L2)
+// BLOCK_SIZE_N = 128  (K,V block - larger than H100 because TMEM frees registers)
 // With head_dim=128, each tile = 128*128*2 = 32KB (FP16)
 // Hundreds of tiles fit in 126 MB L2
 
@@ -164,22 +164,22 @@ Blackwell has a 256 KB combined L1/shared memory pool per SM. Configurable in fi
 - Supported shared memory sizes: 0, 8, 16, 32, 64, 100, 132, 164, 196, 228 KB
 - Remaining capacity goes to L1
 
-**Max usable shared memory is 228 KB** (vs 192 KB on Hopper). This enables larger tiles:
+**Max usable shared memory is 228 KB per SM, 227 KB per thread block** - identical to Hopper. Larger tiles than Hopper come from TMEM holding tensor operands outside the register file, not from extra shared memory:
 
 ```cuda
 // Request max shared memory for sm100
 cudaFuncSetAttribute(
     attention_forward_kernel,
     cudaFuncAttributeMaxDynamicSharedMemorySize,
-    228 * 1024  // 228 KB max
+    227 * 1024  // 227 KB is the per-block max; prefer cudaDevAttrMaxSharedMemoryPerBlockOptin
 );
 ```
 
 **Impact on tile sizing vs Hopper:**
 
 ```cuda
-// Hopper: 192 KB shared → limited tile sizes
-// Blackwell: 228 KB shared → 19% more tile data
+// Hopper and Blackwell share the same 228 KB per-SM shared memory ceiling
+// Blackwell gains tile room from TMEM, not from a larger shared memory carveout
 
 // For attention on sm100:
 // Q tile: 128x128 * 2 bytes = 32 KB
@@ -555,9 +555,9 @@ output[i] = scalar_t(result);  // Cast back
 Key changes when porting kernels from H100 to B200:
 
 ```cuda
-// 1. Increase tile sizes (228 KB vs 192 KB shared memory)
+// 1. Increase tile sizes (same 228 KB shared memory, but TMEM frees registers)
 // Hopper: BLOCK_M=128, BLOCK_N=64
-// Blackwell: BLOCK_M=128, BLOCK_N=128 (more smem available)
+// Blackwell: BLOCK_M=128, BLOCK_N=128 (TMEM frees registers for the larger tile)
 
 // 2. Use larger clusters (improved DSMEM)
 // Hopper: cluster_size = 2
