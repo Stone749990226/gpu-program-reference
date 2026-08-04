@@ -9,8 +9,8 @@ Deep dive into B200/GB200-specific optimizations for CUDA kernels.
 | Spec          | Value     | Optimization Impact                        |
 | ------------- | --------- | ------------------------------------------ |
 | SMs           | 148       | Dual-die (74/die), grid multiples of 148   |
-| Threads/SM    | 2048      | 64 warps/SM (up from 48 on Hopper)         |
-| Shared Memory | 228 KB/SM | Larger tiles than Hopper                   |
+| Threads/SM    | 2048      | 64 warps/SM, unchanged from Hopper         |
+| Shared Memory | 228 KB/SM | Same as Hopper; 227 KB per thread block    |
 | L2 Cache      | 126 MB    | 2.5x H100, significant reuse potential     |
 | Memory BW     | 8 TB/s    | 2.4x H100, coalesced access still critical |
 | Warp Size     | 32        | All reductions use warp shuffles           |
@@ -36,7 +36,7 @@ Deep dive into B200/GB200-specific optimizations for CUDA kernels.
 6. **Tensor Memory (TMEM)** - Dedicated memory for tensor core operands, separate from register file
 7. **tcgen05** - New tensor core generation instruction set
 8. **NVFP4** - Native 4-bit floating point in tensor cores
-9. **64 Warps/SM** - Up from 48 (Ada) and 48 (Hopper), improving latency hiding
+9. **64 Warps/SM** - Up from 48 (Ada); unchanged from Hopper, which also allows 64
 
 ### Key Differences from Hopper (sm90)
 
@@ -390,7 +390,7 @@ Limiting factors:
 4. Blocks: max 32 blocks per SM
 ```
 
-**Blackwell allows up to 32 blocks per SM** (vs 16 on Hopper, 24 on Ada). This is ideal for small-block kernels:
+**Blackwell allows up to 32 blocks per SM** (same as Hopper; Ada allows 24). This is ideal for small-block kernels:
 
 ```
 64 threads/block (2 warps):   32 blocks → 64 warps → 100% occupancy
@@ -660,9 +660,9 @@ python your_script.py
 
    - Solution: Use TMA for all bulk global→shared transfers
 
-4. **Small tiles**: Porting H100 tile sizes without increasing for 228 KB smem
+4. **Small tiles**: Porting H100 tile sizes without using TMEM to free registers
 
-   - Solution: Increase tile dimensions to fill available shared memory
+   - Solution: Move tensor operands to TMEM, then spend the freed registers on a larger tile
 
 5. **FP8/FP4 scaling errors**: Incorrect scaling factors causing numerical issues
 
@@ -697,7 +697,7 @@ nvcc -gencode arch=compute_90,code=sm_90 \
 ## Best Practices Summary
 
 1. **Memory Access**: Coalesce always, align to 128 bytes. 8 TB/s is forgiving but not unlimited
-2. **Shared Memory**: 228 KB max — increase tile sizes vs Hopper, take advantage of the extra 36 KB
+2. **Shared Memory**: 228 KB max, identical to Hopper — larger tiles come from TMEM freeing registers, not from extra shared memory
 3. **L2 Cache**: 126 MB — 2.5x Hopper, use persistence hints for KV caches
 4. **TMA**: Use for all bulk global→shared transfers; multicast across clusters to reduce BW
 5. **tcgen05/TMEM**: Use Blackwell tensor-core MMA for GEMM/attention — TMEM frees registers

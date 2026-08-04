@@ -388,7 +388,7 @@ Limiting factors:
 4. Blocks: max 24 blocks per SM
 ```
 
-**Key difference from Hopper:** Ada allows up to 24 blocks per SM (vs 16 on Hopper). This means small blocks (e.g., 64 threads) can still achieve high occupancy:
+**Ada block limit:** Ada allows up to 24 blocks per SM, fewer than Hopper's 32. But Ada's 48-warp ceiling is low enough that 24 blocks already saturate it, so small blocks still reach full occupancy:
 
 ```
 64 threads/block (2 warps):  24 blocks → 48 warps → 100% occupancy

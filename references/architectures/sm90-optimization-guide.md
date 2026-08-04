@@ -9,7 +9,10 @@ Deep dive into H100-specific optimizations for CUDA kernels.
 | Spec          | Value     | Optimization Impact                   |
 | ------------- | --------- | ------------------------------------- |
 | SMs           | 132       | Grid sizing: aim for multiples of 132 |
-| Threads/SM    | 2048      | Max 16 blocks of 128 threads per SM   |
+| Threads/SM    | 2048      | 128-thread blocks: 16 fit before the thread limit binds |
+| Warps/SM      | 64        | Occupancy denominator                 |
+| Blocks/SM     | 32        | Hardware limit; 64-thread blocks hit it before the thread limit |
+| Registers/SM  | 65536     | 32 per thread at full occupancy       |
 | Shared Memory | 228 KB/SM | Max carveout; 227 KB per thread block |
 | L2 Cache      | 50 MB     | Reuse across blocks                   |
 | Memory BW     | 3.35 TB/s | Coalesced access critical             |
@@ -20,7 +23,10 @@ Deep dive into H100-specific optimizations for CUDA kernels.
 | Spec          | Value     | Optimization Impact                 |
 | ------------- | --------- | ----------------------------------- |
 | SMs           | 132       | Same GH100 die as H100              |
-| Threads/SM    | 2048      | Max 16 blocks of 128 threads per SM |
+| Threads/SM    | 2048      | Same SM limits as H100              |
+| Warps/SM      | 64        | Same as H100                        |
+| Blocks/SM     | 32        | Same as H100                        |
+| Registers/SM  | 65536     | Same as H100                        |
 | Shared Memory | 228 KB/SM | Same SM architecture as H100        |
 | L2 Cache      | 50 MB     | Same as H100                        |
 | Memory BW     | 4.8 TB/s  | 43% more BW than H100 via HBM3e     |
@@ -28,11 +34,12 @@ Deep dive into H100-specific optimizations for CUDA kernels.
 
 ### New Hopper Features
 
-1. **Thread Block Clusters** - Groups of thread blocks that can cooperate
-2. **Distributed Shared Memory** - Access shared memory across blocks in cluster
-3. **Tensor Memory Accelerator (TMA)** - Hardware-accelerated bulk memory operations
-4. **FP8 Support** - Native 8-bit floating point in tensor cores
-5. **Asynchronous Execution** - More overlap between compute and memory
+1. **Thread Block Clusters** - Groups of thread blocks co-scheduled on one GPC. Portable maximum is 8 blocks per cluster; query the device-specific maximum with `cudaOccupancyMaxPotentialClusterSize`. Small GPUs and MIG slices may allow fewer.
+2. **Distributed Shared Memory** - Access shared memory across blocks in cluster. Total addressable is `blocks_per_cluster * smem_per_block`, but each SM still has only 228 KB.
+3. **Tensor Memory Accelerator (TMA)** - Hardware-accelerated bulk async copy. Shared-memory destinations must be 16-byte aligned.
+4. **WGMMA (`wgmma.mma_async`)** - Warpgroup-level async tensor-core MMA, the Hopper tensor-core path. A warpgroup is 4 contiguous warps (128 threads) whose first warp-rank is a multiple of 4. Matrix A may live in registers or shared memory; **matrix B must be in shared memory**; the accumulator D lives in **registers**. Requires the `sm_90a` target (see Compilation Flags).
+5. **FP8 Support** - Native 8-bit floating point in tensor cores.
+6. **Asynchronous Execution** - More overlap between compute and memory.
 
 ## Memory Hierarchy Optimization
 
@@ -159,9 +166,13 @@ float val = data[threadIdx.x * 32];  // BAD: 32-stride = same bank
 // No bank conflict
 float val = data[threadIdx.x];  // GOOD: consecutive access
 
-// Bank conflict avoidance with padding
-__shared__ float data[32][33];  // 33 instead of 32
-float val = data[threadIdx.y][threadIdx.x];  // Different banks
+// Padding helps only for column-major (transposed) access.
+// Without padding, data[threadIdx.x][k] strides by 32 floats -> all 32 lanes hit one bank.
+__shared__ float data[32][33];       // 33 instead of 32
+float val = data[threadIdx.x][k];    // GOOD: stride 33 walks every bank
+
+// Row-major access is already conflict-free and needs no padding:
+// data[threadIdx.y][threadIdx.x] is 32 consecutive floats either way.
 ```
 
 ## Warp-Level Optimizations
@@ -230,10 +241,11 @@ float out_acc[HEAD_DIM];  // Works for head_dim <= ~64
 ```
 Occupancy = Active Warps per SM / Max Warps per SM (64)
 
-Limiting factors:
+Limiting factors (the smallest of these binds):
 1. Registers: 65536 registers / (threads_per_block * regs_per_thread)
 2. Shared Memory: 228KB / smem_per_block
 3. Threads: 2048 / threads_per_block
+4. Blocks: 32 blocks per SM (binds for blocks smaller than 64 threads)
 ```
 
 ### Block Size Selection
@@ -357,6 +369,11 @@ python your_script.py
 ```bash
 # For H100 specifically
 nvcc -arch=sm_90 -O3 your_kernel.cu
+
+# WGMMA, and any other architecture-specific feature, requires the "a" target:
+nvcc -arch=sm_90a -O3 your_kernel.cu
+# Note: sm_90a does NOT follow the onion-layer model. Code built for sm_90a
+# cannot run on later generations (Blackwell etc.) and must be rebuilt.
 
 # Useful flags:
 # -maxrregcount=N    Limit registers per thread
